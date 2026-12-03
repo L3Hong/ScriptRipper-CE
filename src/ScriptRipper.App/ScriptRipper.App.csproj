@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>ScriptRipper-CE</AssemblyName>
+    <Version>0.1.0</Version>
+    <StartupObject>ScriptRipper.App.Program</StartupObject>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../ScriptRipper.Core/ScriptRipper.Core.csproj" />
+    <ProjectReference Include="../ScriptRipper.Decompiler/ScriptRipper.Decompiler.csproj" />
+    <Content Include="../../build/native/ScriptRipper.Extractor.exe" Condition="Exists('../../build/native/ScriptRipper.Extractor.exe')" Link="ScriptRipper.Extractor.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,34 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ScriptRipper.App", "src\ScriptRipper.App\ScriptRipper.App.csproj", "{BACC0BAB-32AE-4316-AB3B-2F2C0FDB7CDE}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ScriptRipper.Core", "src\ScriptRipper.Core\ScriptRipper.Core.csproj", "{17642E70-F67F-44BA-B656-5D6E5A77398C}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ScriptRipper.Decompiler", "src\ScriptRipper.Decompiler\ScriptRipper.Decompiler.csproj", "{6700CBA6-74F5-4C7F-95B1-7DB6233BA54D}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ScriptRipper.Tests", "tests\ScriptRipper.Tests\ScriptRipper.Tests.csproj", "{2EDDAF45-DD05-40D9-BC9E-054896698E44}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{BACC0BAB-32AE-4316-AB3B-2F2C0FDB7CDE}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{BACC0BAB-32AE-4316-AB3B-2F2C0FDB7CDE}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{BACC0BAB-32AE-4316-AB3B-2F2C0FDB7CDE}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{BACC0BAB-32AE-4316-AB3B-2F2C0FDB7CDE}.Release|Any CPU.Build.0 = Release|Any CPU
+		{17642E70-F67F-44BA-B656-5D6E5A77398C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{17642E70-F67F-44BA-B656-5D6E5A77398C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{17642E70-F67F-44BA-B656-5D6E5A77398C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{17642E70-F67F-44BA-B656-5D6E5A77398C}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6700CBA6-74F5-4C7F-95B1-7DB6233BA54D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6700CBA6-74F5-4C7F-95B1-7DB6233BA54D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6700CBA6-74F5-4C7F-95B1-7DB6233BA54D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6700CBA6-74F5-4C7F-95B1-7DB6233BA54D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{2EDDAF45-DD05-40D9-BC9E-054896698E44}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2EDDAF45-DD05-40D9-BC9E-054896698E44}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2EDDAF45-DD05-40D9-BC9E-054896698E44}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2EDDAF45-DD05-40D9-BC9E-054896698E44}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+EndGlobal
