@@ -311,6 +311,103 @@ try
               "Convert collection through worker pool");
     }
 
+    // Enhanced edition detection and --check-keys
+    var enhancedGame = Path.Combine(root, "enhanced-game");
+    Directory.CreateDirectory(enhancedGame);
+    await File.WriteAllTextAsync(Path.Combine(enhancedGame, "GTA5_Enhanced.exe"), "placeholder");
+    Reject(() => Paths.NewRun(Path.Combine(enhancedGame, "subfolder"), "run"), "Reject output in Enhanced installation");
+    await File.WriteAllBytesAsync(Path.Combine(enhancedGame, "fixture.rpf"), archive);
+    var enhancedExtracted = Path.Combine(root, "enhanced-extracted");
+    exit = await ToolRunner.RunAsync(extractor, ["--gta", enhancedGame, "--output", enhancedExtracted, "--skip-archive-hashes"], root, _ => { }, default);
+    using (var enhManifest = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(enhancedExtracted, "manifest.json"))))
+    {
+        var enhCol = ScriptCollection.Open(enhancedExtracted);
+        Check(exit == 0 &&
+              enhManifest.RootElement.GetProperty("gameEdition").GetString() == "enhanced" &&
+              enhCol.Version.StartsWith("Enhanced", StringComparison.OrdinalIgnoreCase),
+              "Detect GTA5_Enhanced.exe edition in manifest and collection");
+    }
+
+    var probeFile = Path.Combine(root, "dummy-exe.bin");
+    await File.WriteAllBytesAsync(probeFile, new byte[4096]);
+    var probeLines = new List<string>();
+    exit = await ToolRunner.RunAsync(extractor, ["--check-keys", probeFile], root, line => { lock (probeLines) probeLines.Add(line); }, default);
+    using (var probeDoc = JsonDocument.Parse(probeLines.Last()))
+    {
+        Check(exit == 2 && !probeDoc.RootElement.GetProperty("complete").GetBoolean() && !probeDoc.RootElement.GetProperty("aes").GetBoolean(),
+              "Probe executable key material via --check-keys");
+    }
+
+    // Custom crossmap parsing (C++ struct + flipped direction) and crossmap generation
+    byte[] MakeNativeScript(ulong rotatedHash)
+    {
+        byte[] code = [45, 0, 2, 0, 0, 113, 44, 4, 0, 0, 46, 0, 0];
+        var buf = (byte[])resource.Clone();
+        buf.AsSpan(0x100, 128).Clear();
+        code.CopyTo(buf, 0x100);
+        BinaryPrimitives.WriteInt32LittleEndian(buf.AsSpan(0x1c), code.Length);
+        BinaryPrimitives.WriteInt32LittleEndian(buf.AsSpan(0x2c), 1);
+        BinaryPrimitives.WriteUInt64LittleEndian(buf.AsSpan(0x40), 0x50000180);
+        var stored = System.Numerics.BitOperations.RotateRight(rotatedHash, code.Length & 63);
+        BinaryPrimitives.WriteUInt64LittleEndian(buf.AsSpan(0x180), stored);
+        return buf;
+    }
+
+    const ulong waitCanonical = 0x4EDE34FBADD967A6UL;
+    const ulong customWaitHash = 0x1122334455667788UL;
+    var refNativeYsc = Path.Combine(root, "ref_native.ysc");
+    var targetNativeYsc = Path.Combine(root, "target_native.ysc");
+    await File.WriteAllBytesAsync(refNativeYsc, MakeNativeScript(waitCanonical));
+    await File.WriteAllBytesAsync(targetNativeYsc, MakeNativeScript(customWaitHash));
+
+    var structCrossmap = Path.Combine(root, "custom_struct.hpp");
+    await File.WriteAllTextAsync(structCrossmap, "// custom map\n{ 0x4EDE34FBADD967A6, 0x1122334455667788 },\n");
+    var decodedCustom1 = Path.Combine(root, "custom_out1.c");
+    await Decompiler.DecompilerEngine.DecompileAsync(targetNativeYsc, decodedCustom1, structCrossmap);
+    Check((await File.ReadAllTextAsync(decodedCustom1)).Contains("BUILTIN::WAIT(0);"),
+          "Resolve native via custom C++ struct crossmap");
+
+    var flippedCrossmap = Path.Combine(root, "custom_flipped.txt");
+    await File.WriteAllTextAsync(flippedCrossmap, "1122334455667788:4EDE34FBADD967A6\n");
+    var decodedCustom2 = Path.Combine(root, "custom_out2.c");
+    await Decompiler.DecompilerEngine.DecompileAsync(targetNativeYsc, decodedCustom2, flippedCrossmap);
+    Check((await File.ReadAllTextAsync(decodedCustom2)).Contains("BUILTIN::WAIT(0);"),
+          "Auto-detect reversed column order in custom crossmap");
+
+    var generatedMap = Path.Combine(root, "generated_crossmap.txt");
+    var genReport = Decompiler.CrossmapGenerator.GenerateFromScripts(
+        [("shared.ysc", refNativeYsc)],
+        [("shared.ysc", targetNativeYsc)],
+        generatedMap);
+    var decodedGen = Path.Combine(root, "generated_out.c");
+    await Decompiler.DecompilerEngine.DecompileAsync(targetNativeYsc, decodedGen, generatedMap);
+    Check(genReport.MatchedWholeScripts == 1 && genReport.MappedNatives == 1 &&
+          (await File.ReadAllTextAsync(decodedGen)).Contains("BUILTIN::WAIT(0);"),
+          "Generate crossmap from reference and target scripts and resolve natives");
+
+    var stage1 = Path.Combine(root, "b350-b372.txt");
+    var stage2 = Path.Combine(root, "b372-b393.txt");
+    await File.WriteAllTextAsync(stage1, "{ 0x4EDE34FBADD967A6, 0xAAAAAAAAAAAAAAAA },\n");
+    await File.WriteAllTextAsync(stage2, "{ 0xAAAAAAAAAAAAAAAA, 0x1122334455667788 },\n");
+    var chainedMap = Path.Combine(root, "chained_crossmap.txt");
+    var chainedCount = Decompiler.CrossmapGenerator.ChainTables([stage2, stage1], chainedMap);
+    var decodedChained = Path.Combine(root, "chained_out.c");
+    await Decompiler.DecompilerEngine.DecompileAsync(targetNativeYsc, decodedChained, chainedMap);
+    Check(chainedCount == 1 && (await File.ReadAllTextAsync(decodedChained)).Contains("BUILTIN::WAIT(0);"),
+          "Chain multi-build translation tables into crossmap");
+
+    if (File.Exists(appExe))
+    {
+        var targetDir = Path.Combine(root, "target-ysc-dir");
+        Directory.CreateDirectory(targetDir);
+        File.Copy(targetNativeYsc, Path.Combine(targetDir, "shared.ysc"));
+        var convertedCustom = Path.Combine(root, "converted-custom-map");
+        exit = await ToolRunner.RunAsync(appExe, ["--convert-collection", targetDir, convertedCustom, "--crossmap", generatedMap], root, _ => { }, default);
+        var convertedCustomCol = ScriptCollection.Open(convertedCustom);
+        Check(exit == 0 && (await File.ReadAllTextAsync(convertedCustomCol.Scripts[0].SourcePath)).Contains("BUILTIN::WAIT(0);"),
+              "Pass custom crossmap through CLI --convert-collection worker pool");
+    }
+
     Console.WriteLine($"PASS {passed} managed/integration checks. Temp output: {root}");
     return 0;
 }

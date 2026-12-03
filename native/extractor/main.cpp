@@ -38,7 +38,7 @@ static bool Within(const fs::path& child, const fs::path& parent) {
 
 static void RejectGameDestination(const fs::path& path) {
     for (auto at = path; !at.empty();) {
-        if (fs::exists(at / "GTA5.exe"))
+        if (fs::exists(at / "GTA5.exe") || fs::exists(at / "GTA5_Enhanced.exe"))
             throw std::runtime_error("Output cannot be in a GTA installation");
         auto parent = at.parent_path();
         if (parent == at)
@@ -311,6 +311,20 @@ static std::string Validation(const YscInfo& y) {
 
 int wmain(int argc, wchar_t** argv) {
     try {
+        if (argc == 3 && std::wstring(argv[1]) == L"--check-keys") {
+            auto target = fs::canonical(argv[2]);
+            auto probe = Keys::Probe(target);
+            std::cout << "{\"aes\":" << (probe.aesFound ? "true" : "false")
+                      << ",\"ngKeys\":" << probe.ngKeysFound
+                      << ",\"ngKeysTotal\":101"
+                      << ",\"ngTables\":" << probe.ngTablesFound
+                      << ",\"ngTablesTotal\":272"
+                      << ",\"lut\":" << (probe.lutFound ? "true" : "false")
+                      << ",\"complete\":" << (probe.Complete() ? "true" : "false")
+                      << ",\"summary\":" << Json(probe.Summary()) << "}\n";
+            return probe.Complete() ? 0 : 2;
+        }
+
         if (argc == 5 && std::wstring(argv[1]) == L"--validate" && std::wstring(argv[3]) == L"--output") {
             auto input = fs::canonical(argv[2]);
             auto destination = NewOutput(argv[4]);
@@ -406,6 +420,7 @@ int wmain(int argc, wchar_t** argv) {
                     << "ScriptRipper.Extractor --gta DIR --output NEW-DIR [--archive RELATIVE-RPF ...] "
                        "[--key-source LOCAL-EXE-OR-DUMP | --keys LOCAL-DIR] [--analyze] [--skip-archive-hashes]\n"
                     << "ScriptRipper.Extractor --inspect DECODED.ysc --output NEW-DIR\n"
+                    << "ScriptRipper.Extractor --check-keys LOCAL-EXE-OR-DUMP-OR-DIR\n"
                     << "Read-only GTA V RPF7 script extractor. Outputs must not already exist.\n";
                 return 0;
             }
@@ -481,9 +496,18 @@ int wmain(int argc, wchar_t** argv) {
         Keys keys;
         std::string keySourceHash;
         std::string keyError;
-        auto executable = gta / "GTA5.exe";
-        std::string gameHash = fs::exists(executable) ? Sha256File(executable) : "";
-        std::string gameVersion = fs::exists(executable) ? FileVersion(executable) : "";
+        fs::path executable;
+        std::string gameEdition;
+        if (fs::exists(gta / "GTA5_Enhanced.exe")) {
+            executable = gta / "GTA5_Enhanced.exe";
+            gameEdition = "enhanced";
+        } else if (fs::exists(gta / "GTA5.exe")) {
+            executable = gta / "GTA5.exe";
+            gameEdition = "legacy";
+        }
+        std::string gameHash = !executable.empty() ? Sha256File(executable) : "";
+        std::string gameVersion = !executable.empty() ? FileVersion(executable) : "";
+        TryInitOodle(gta);
 
         try {
             if (!keyDirectory.empty()) {
@@ -603,7 +627,8 @@ int wmain(int argc, wchar_t** argv) {
                   [](const auto& a, const auto& b) { return std::tie(a.archive, a.path) < std::tie(b.archive, b.path); });
 
         std::ostringstream manifest;
-        manifest << "{\n\"schema\":1,\"tool\":\"ScriptRipper.Extractor\",\"overlaySelection\":\"none-all-observed-versions-preserved\",\"gameExeSha256\":"
+        manifest << "{\n\"schema\":1,\"tool\":\"ScriptRipper.Extractor\",\"overlaySelection\":\"none-all-observed-versions-preserved\",\"gameEdition\":"
+                 << Json(gameEdition) << ",\"gameExeSha256\":"
                  << Json(gameHash) << ",\"gameFileVersion\":" << Json(gameVersion)
                  << ",\"keySourceSha256\":" << Json(keySourceHash)
                  << ",\"keyError\":" << Json(keyError)

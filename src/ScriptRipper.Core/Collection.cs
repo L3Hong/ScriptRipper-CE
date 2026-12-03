@@ -31,7 +31,12 @@ public sealed record ScriptCollection(string Root, string Version, IReadOnlyList
                     Text(s, "status"), Text(s, "analysisStatus"), Text(s, "error") + Text(s, "analysisError")));
             }
             var errors = json.TryGetProperty("summary", out var summary) && summary.TryGetProperty("errors", out var error) ? error.GetInt32() : 0;
-            return new(root, Text(json, "gameFileVersion"), entries, $"{entries.Count:N0} scripts, {errors:N0} extraction errors");
+            var edition = Text(json, "gameEdition");
+            var version = Text(json, "gameFileVersion");
+            var versionLabel = edition.Length > 0
+                ? (char.ToUpperInvariant(edition[0]) + edition[1..] + (version.Length > 0 ? " " + version : ""))
+                : version;
+            return new(root, versionLabel, entries, $"{entries.Count:N0} scripts, {errors:N0} extraction errors");
         }
         var reportPath = Path.Combine(root, "report.json");
         if (File.Exists(reportPath))

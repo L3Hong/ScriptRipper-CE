@@ -11,6 +11,8 @@ constexpr std::uint64_t MaxResource = 128ull * 1024 * 1024;
 
 std::uint64_t Le(std::span<const std::uint8_t>, std::uint64_t offset, unsigned width);
 Bytes Inflate(std::span<const std::uint8_t>, std::size_t expected);
+bool TryInitOodle(const std::filesystem::path& gameDirectory);
+Bytes Decompress(std::span<const std::uint8_t>, std::size_t expected);
 std::uint64_t ResourceSize(std::uint32_t flags);
 std::string Json(const std::string&);
 

@@ -9,14 +9,17 @@ namespace ScriptRipper.App;
 
 internal static class DecompilerProcess
 {
-    public static async Task RunAsync(string input, string output, CancellationToken token)
+    public static async Task RunAsync(string input, string output, CancellationToken token, string? crossmapPath = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromMinutes(3));
         try
         {
+            var args = new List<string> { "--decompile-worker", input, output };
+            if (!string.IsNullOrWhiteSpace(crossmapPath))
+                args.AddRange(["--crossmap", crossmapPath]);
             var exit = await ToolRunner.RunAsync(Path.Combine(AppContext.BaseDirectory, "ScriptRipper-CE.exe"),
-                ["--decompile-worker", input, output], Path.GetDirectoryName(input)!, _ => { }, timeout.Token);
+                args, Path.GetDirectoryName(input)!, _ => { }, timeout.Token);
             if (exit == 0) return;
             var errorFile = output + ".error.txt";
             var error = File.Exists(errorFile) ? await File.ReadAllTextAsync(errorFile, token) : $"Decompiler worker exit {exit}";
@@ -50,7 +53,7 @@ internal sealed class DecompilerPool : IAsyncDisposable
             stderrTask = process.StandardError.ReadToEndAsync();
         }
 
-        public static async Task<Worker> StartAsync(string exePath, CancellationToken token)
+        public static async Task<Worker> StartAsync(string exePath, string? crossmapPath, CancellationToken token)
         {
             var start = new ProcessStartInfo(exePath)
             {
@@ -64,6 +67,11 @@ internal sealed class DecompilerPool : IAsyncDisposable
                 WorkingDirectory = AppContext.BaseDirectory
             };
             start.ArgumentList.Add("--decompile-pool");
+            if (!string.IsNullOrWhiteSpace(crossmapPath))
+            {
+                start.ArgumentList.Add("--crossmap");
+                start.ArgumentList.Add(crossmapPath);
+            }
             var process = new Process { StartInfo = start };
             if (!process.Start())
             {
@@ -119,13 +127,15 @@ internal sealed class DecompilerPool : IAsyncDisposable
     }
 
     private readonly string exePath;
+    private readonly string? crossmapPath;
     private readonly ConcurrentStack<Worker> idle = new();
     private readonly ConcurrentDictionary<Worker, byte> live = new();
     private volatile bool disposed;
 
-    public DecompilerPool(string? executablePath = null)
+    public DecompilerPool(string? executablePath = null, string? crossmapPath = null)
     {
         exePath = executablePath ?? Path.Combine(AppContext.BaseDirectory, "ScriptRipper-CE.exe");
+        this.crossmapPath = string.IsNullOrWhiteSpace(crossmapPath) ? null : crossmapPath;
     }
 
     public async Task RunAsync(string input, string output, CancellationToken token)
@@ -152,7 +162,7 @@ internal sealed class DecompilerPool : IAsyncDisposable
         {
             if (worker is null)
             {
-                worker = await Worker.StartAsync(exePath, timeout.Token);
+                worker = await Worker.StartAsync(exePath, crossmapPath, timeout.Token);
                 live.TryAdd(worker, 0);
             }
 

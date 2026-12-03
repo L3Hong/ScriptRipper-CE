@@ -1,6 +1,6 @@
 # ScriptRipper.Extractor
 
-Standalone Windows x64 C++20 CLI for extracting and inspecting GTA V Legacy `.ysc` scripts from RPF7 archives. Depends only on Windows BCrypt/Version APIs and statically linked `miniz` raw DEFLATE. See [THIRD-PARTY.md](../../THIRD-PARTY.md) for third-party notices.
+Standalone Windows x64 C++20 CLI for extracting and inspecting GTA V `.ysc` scripts from RPF7 archives (Legacy and Enhanced). Depends only on Windows BCrypt/Version APIs and statically linked `miniz` raw DEFLATE (with optional dynamic loading of `oo2core_*_win64.dll` from `--gta` if present). See [THIRD-PARTY.md](../../THIRD-PARTY.md) for third-party notices.
 
 ## Building
 
@@ -32,6 +32,14 @@ build/native/ScriptRipper.Extractor.exe `
 - `--keys DIR`: Alternative to `--key-source`: load local `gtav_aes_key.dat`, `gtav_ng_key.dat`, `gtav_ng_decrypt_tables.dat`, and `gtav_hash_lut.dat` files directly with SHA-1 verification.
 - `--analyze`: Decode bytecode and emit full instruction metadata, structural fingerprints, and `.ysc.txt` disassembly for every extracted script.
 - `--skip-archive-hashes`: Skip full-file SHA-256 hashing of input `.rpf` archives (per-script hashes are still generated).
+
+### Checking key material
+
+```powershell
+build/native/ScriptRipper.Extractor.exe --check-keys "C:/Dumps/GTA5_dump.exe"
+```
+
+Probes an executable, unpacked dump, or key directory for AES, NG keys, NG tables, and hash LUT identifiers, printing a JSON summary and exiting `0` if complete or `2` if incomplete.
 
 ### Inspecting a single decoded script
 

@@ -38,6 +38,7 @@ public partial class MainWindow : Window
                 KeyPath.Text = saved.GetValueOrDefault("keys", "");
                 OutputPath.Text = saved.GetValueOrDefault("output", OutputPath.Text);
                 ArchiveFilter.Text = saved.GetValueOrDefault("archives", "");
+                CrossmapPath.Text = saved.GetValueOrDefault("crossmap", "");
                 ScanAll.IsChecked = saved.GetValueOrDefault("scanAll", "false") == "true";
                 MakeSource.IsChecked = saved.GetValueOrDefault("makeSource", "true") != "false";
             }
@@ -55,21 +56,121 @@ public partial class MainWindow : Window
         {
             var file = new OpenFileDialog
             {
-                Title = "Choose a local game executable or existing dump",
+                Title = "Choose a local game executable or dump",
                 Filter = "Executable or dump|*.exe;*.bin;*.dmp|All files|*.*"
             };
             if (file.ShowDialog(this) == true)
                 KeyPath.Text = file.FileName;
         }
+        else if (tag == "crossmap")
+        {
+            var file = new OpenFileDialog
+            {
+                Title = "Choose a crossmap file",
+                Filter = "Crossmap files|*.txt;*.h;*.hpp;*.csv|All files|*.*"
+            };
+            if (file.ShowDialog(this) == true)
+                CrossmapPath.Text = file.FileName;
+        }
         else
         {
             var folder = new OpenFolderDialog
             {
-                Title = tag == "game" ? "Choose GTA V Legacy installation" : "Choose output parent folder"
+                Title = tag == "game" ? "Choose GTA V installation (Legacy or Enhanced)" : "Choose output parent folder"
             };
             if (folder.ShowDialog(this) == true)
                 (tag == "game" ? GamePath : OutputPath).Text = folder.FolderName;
         }
+    }
+
+    private async void CheckKeysClick(object sender, RoutedEventArgs e)
+    {
+        await PerformAsync("Checking key material", async token =>
+        {
+            RequireExtractor();
+            var target = KeyPath.Text.Trim();
+            if (target.Length == 0 && Directory.Exists(GamePath.Text))
+            {
+                var enhanced = Path.Combine(GamePath.Text, "GTA5_Enhanced.exe");
+                var legacy = Path.Combine(GamePath.Text, "GTA5.exe");
+                if (File.Exists(enhanced))
+                    target = enhanced;
+                else if (File.Exists(legacy))
+                    target = legacy;
+            }
+            if (target.Length == 0 || (!File.Exists(target) && !Directory.Exists(target)))
+                throw new FileNotFoundException("Select an executable, dump, or key folder first.");
+
+            AppendLog("Checking keys in: " + target);
+            var lines = new List<string>();
+            var exit = await ToolRunner.RunAsync(Extractor, ["--check-keys", target], AppContext.BaseDirectory, line =>
+            {
+                lock (lines) lines.Add(line);
+            }, token);
+
+            var jsonLine = lines.LastOrDefault(l => l.TrimStart().StartsWith('{'));
+            if (jsonLine is null)
+                throw new InvalidOperationException($"Key check failed (exit {exit}): {string.Join(" ", lines)}");
+
+            using var doc = JsonDocument.Parse(jsonLine);
+            var summary = doc.RootElement.GetProperty("summary").GetString() ?? "";
+            var complete = doc.RootElement.GetProperty("complete").GetBoolean();
+            var message = complete
+                ? $"Key check passed: {summary}"
+                : $"Incomplete key material: {summary}. Supply an unpacked executable dump or a folder containing gtav_*.dat key files.";
+
+            AppendLog(message);
+            Status.Text = complete ? "Keys verified" : "Incomplete key material";
+            MessageBox.Show(this, message, "ScriptRipper-CE", MessageBoxButton.OK,
+                complete ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        });
+    }
+
+    private async void GenerateCrossmapClick(object sender, RoutedEventArgs e)
+    {
+        var refDialog = new OpenFolderDialog { Title = "Select reference collection (e.g. Legacy scripts)" };
+        if (refDialog.ShowDialog(this) != true)
+            return;
+
+        var targetDialog = new OpenFolderDialog { Title = "Select target collection (e.g. Enhanced or updated scripts)" };
+        if (targetDialog.ShowDialog(this) != true)
+            return;
+
+        var saveDialog = new SaveFileDialog
+        {
+            Title = "Save generated crossmap",
+            Filter = "Crossmap text|*.txt|All files|*.*",
+            FileName = "crossmap.txt"
+        };
+        if (saveDialog.ShowDialog(this) != true)
+            return;
+
+        var refPath = refDialog.FolderName;
+        var targetPath = targetDialog.FolderName;
+        var outputPath = saveDialog.FileName;
+
+        await PerformAsync("Generating crossmap", async token =>
+        {
+            var report = await Task.Run(() =>
+            {
+                var reference = ScriptCollection.Open(refPath);
+                var target = ScriptCollection.Open(targetPath);
+                return Decompiler.CrossmapGenerator.GenerateFromScripts(
+                    reference.Scripts.Where(s => s.Status == "ok").Select(s => (s.Name, s.FullPath)),
+                    target.Scripts.Where(s => s.Status == "ok").Select(s => (s.Name, s.FullPath)),
+                    outputPath);
+            }, token);
+
+            CrossmapPath.Text = report.OutputPath;
+            var summary =
+                $"Generated crossmap: {report.OutputPath}\n" +
+                $"Matched {report.MatchedWholeScripts}/{report.ScriptsCompared} whole scripts, {report.MatchedFunctions} functions\n" +
+                $"Natives: {report.MappedNatives} mapped, {report.DirectNatives} direct, " +
+                $"{report.AmbiguousSkipped} ambiguous skipped, {report.UnmappedTargetNatives} unmapped";
+            AppendLog(summary);
+            Status.Text = $"Crossmap generated ({report.MappedNatives + report.DirectNatives} entries)";
+            MessageBox.Show(this, summary, "ScriptRipper-CE", MessageBoxButton.OK, MessageBoxImage.Information);
+        });
     }
 
     private async void OpenClick(object sender, RoutedEventArgs e)
@@ -182,7 +283,10 @@ public partial class MainWindow : Window
 
             var args = new List<string> { "--gta", GamePath.Text, "--output", run };
             if (!string.IsNullOrWhiteSpace(KeyPath.Text))
-                args.AddRange(["--key-source", KeyPath.Text]);
+            {
+                var keyFlag = Directory.Exists(KeyPath.Text) ? "--keys" : "--key-source";
+                args.AddRange([keyFlag, KeyPath.Text]);
+            }
 
             var requested = ArchiveFilter.Text.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
             if (requested.Length == 0 && ScanAll.IsChecked != true)
@@ -271,8 +375,10 @@ public partial class MainWindow : Window
         Progress.Maximum = entries.Length;
         Progress.Value = 0;
 
-        AppendLog($"{(generateSource ? "Decompile" : "Export")} {entries.Length} scripts; {BatchProcessor.DefaultWorkers} CPU workers. Output: {run}");
-        await using var pool = new DecompilerPool();
+        var crossmap = string.IsNullOrWhiteSpace(CrossmapPath.Text) ? null : CrossmapPath.Text.Trim();
+        AppendLog($"{(generateSource ? "Decompile" : "Export")} {entries.Length} scripts; {BatchProcessor.DefaultWorkers} CPU workers" +
+                  (crossmap is not null ? $"; crossmap: {Path.GetFileName(crossmap)}" : "") + $". Output: {run}");
+        await using var pool = new DecompilerPool(crossmapPath: crossmap);
         var results = await BatchProcessor.RunAsync(entries, run, pool.RunAsync, (done, total, result) => Dispatcher.BeginInvoke(() =>
         {
             Progress.Value = done;
@@ -410,6 +516,7 @@ public partial class MainWindow : Window
             ["keys"] = KeyPath.Text,
             ["output"] = OutputPath.Text,
             ["archives"] = ArchiveFilter.Text,
+            ["crossmap"] = CrossmapPath.Text,
             ["scanAll"] = ScanAll.IsChecked == true ? "true" : "false",
             ["makeSource"] = MakeSource.IsChecked == true ? "true" : "false"
         };

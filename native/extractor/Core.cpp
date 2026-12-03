@@ -75,6 +75,53 @@ Bytes Inflate(std::span<const std::uint8_t> bytes, std::size_t expected) {
     return output;
 }
 
+using OodleLZDecompressFn = std::intptr_t(WINAPI*)(
+    const void*, std::intptr_t, void*, std::intptr_t,
+    int, int, int, void*, std::intptr_t, void*, void*, void*, std::intptr_t, int);
+
+static OodleLZDecompressFn g_oodleDecompress = nullptr;
+
+bool TryInitOodle(const std::filesystem::path& gameDirectory) {
+    if (g_oodleDecompress)
+        return true;
+    std::error_code ec;
+    for (auto it = std::filesystem::directory_iterator(gameDirectory, ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
+        if (!it->is_regular_file(ec))
+            continue;
+        auto name = it->path().filename().wstring();
+        std::transform(name.begin(), name.end(), name.begin(), ::towlower);
+        if (!name.starts_with(L"oo2core_") || !name.ends_with(L".dll"))
+            continue;
+        HMODULE mod = LoadLibraryExW(it->path().c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+        if (!mod)
+            continue;
+        auto fn = reinterpret_cast<OodleLZDecompressFn>(GetProcAddress(mod, "OodleLZ_Decompress"));
+        if (fn) {
+            g_oodleDecompress = fn;
+            return true;
+        }
+        FreeLibrary(mod);
+    }
+    return false;
+}
+
+Bytes Decompress(std::span<const std::uint8_t> bytes, std::size_t expected) {
+    try {
+        return Inflate(bytes, expected);
+    } catch (const std::exception&) {
+        if (!g_oodleDecompress || expected == 0 || expected > MaxResource)
+            throw;
+        Bytes output(expected);
+        auto decoded = g_oodleDecompress(
+            bytes.data(), static_cast<std::intptr_t>(bytes.size()),
+            output.data(), static_cast<std::intptr_t>(output.size()),
+            1, 0, 0, nullptr, 0, nullptr, nullptr, nullptr, 0, 0);
+        if (decoded != static_cast<std::intptr_t>(expected))
+            throw std::runtime_error("Invalid DEFLATE/Oodle payload or resource size mismatch");
+        return output;
+    }
+}
+
 class File final : public Source {
     HANDLE file{INVALID_HANDLE_VALUE};
     std::uint64_t size{};
@@ -334,12 +381,12 @@ void Inventory::Traverse(std::shared_ptr<Source> source, const std::string& name
                         Bytes packed(data.begin() + 16, data.end());
                         if (job.encrypted)
                             keys.Decrypt(packed, (mode == 0 || mode == 0x4e45504f) ? 0 : mode, job.item.record.name, static_cast<std::uint32_t>(job.size));
-                        data = Inflate(packed, static_cast<std::size_t>(job.unpacked));
+                        data = Decompress(packed, static_cast<std::size_t>(job.unpacked));
                     } else {
                         if (job.encrypted)
                             keys.Decrypt(data, mode == 0x0ffffff9 ? mode : 0x0fefffff, job.item.record.name, static_cast<std::uint32_t>(job.unpacked));
                         if (job.compressed)
-                            data = Inflate(data, static_cast<std::size_t>(job.unpacked));
+                            data = Decompress(data, static_cast<std::size_t>(job.unpacked));
                     }
                     job.item.record.size = data.size();
                     job.item.record.sha256 = Sha256(data);
@@ -422,12 +469,12 @@ void Inventory::Traverse(std::shared_ptr<Source> source, const std::string& name
                         Bytes packed(data.begin() + 16, data.end());
                         if (e.encrypted)
                             keys.Decrypt(packed, (mode == 0 || mode == 0x4e45504f) ? 0 : mode, e.name, static_cast<std::uint32_t>(e.size));
-                        data = Inflate(packed, static_cast<std::size_t>(e.unpacked));
+                        data = Decompress(packed, static_cast<std::size_t>(e.unpacked));
                     } else {
                         if (e.encrypted)
                             keys.Decrypt(data, mode == 0x0ffffff9 ? mode : 0x0fefffff, e.name, static_cast<std::uint32_t>(e.unpacked));
                         if (e.compressed)
-                            data = Inflate(data, static_cast<std::size_t>(e.unpacked));
+                            data = Decompress(data, static_cast<std::size_t>(e.unpacked));
                     }
                     Traverse(MemorySource(std::move(data)), e.name, provenance + "!" + e.path, keys, depth + 1);
                     continue;

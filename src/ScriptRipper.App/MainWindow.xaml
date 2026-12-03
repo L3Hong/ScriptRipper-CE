@@ -47,13 +47,14 @@
           <RowDefinition Height="Auto" />
           <RowDefinition Height="Auto" />
           <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <TextBlock Text="Game installation" VerticalAlignment="Center" />
         <TextBox x:Name="GamePath"
                  Grid.Column="1"
                  Margin="0,0,8,7"
-                 ToolTip="GTA V Legacy installation containing RPF archives" />
+                 ToolTip="GTA V Legacy or Enhanced installation containing RPF archives" />
         <Button Grid.Column="2" Content="Browse..." Tag="game" Click="BrowseClick" Margin="0,0,0,7" />
 
         <TextBlock Grid.Row="1" Text="Executable / dump" VerticalAlignment="Center" />
@@ -61,8 +62,11 @@
                  Grid.Row="1"
                  Grid.Column="1"
                  Margin="0,0,8,7"
-                 ToolTip="Optional local executable or existing dump for encrypted archives" />
-        <Button Grid.Row="1" Grid.Column="2" Content="Browse..." Tag="keys" Click="BrowseClick" Margin="0,0,0,7" />
+                 ToolTip="Local executable, unpacked dump, or folder of gtav_*.dat key files for encrypted archives" />
+        <StackPanel Grid.Row="1" Grid.Column="2" Orientation="Horizontal" Margin="0,0,0,7">
+          <Button Content="Browse..." Tag="keys" Click="BrowseClick" />
+          <Button Content="Check keys" Click="CheckKeysClick" Margin="0" />
+        </StackPanel>
 
         <TextBlock Grid.Row="2" Text="Output folder" VerticalAlignment="Center" />
         <TextBox x:Name="OutputPath"
@@ -80,7 +84,18 @@
                  ToolTip="Optional paths relative to the game folder, separated by semicolons. Blank scans known script archives. Enable Scan every archive for a complete installation inventory." />
         <TextBlock Grid.Row="3" Grid.Column="2" Text="Optional" Foreground="#99AABC" VerticalAlignment="Center" />
 
-        <DockPanel Grid.Row="4" Grid.ColumnSpan="3" Margin="0,8,0,0">
+        <TextBlock Grid.Row="4" Text="Crossmap" VerticalAlignment="Center" />
+        <TextBox x:Name="CrossmapPath"
+                 Grid.Row="4"
+                 Grid.Column="1"
+                 Margin="0,0,8,7"
+                 ToolTip="Optional custom or generated crossmap (.txt, .h, .hpp, .csv). Leave blank to use the built-in Legacy crossmap." />
+        <StackPanel Grid.Row="4" Grid.Column="2" Orientation="Horizontal" Margin="0,0,0,7">
+          <Button Content="Browse..." Tag="crossmap" Click="BrowseClick" />
+          <Button Content="Generate..." Click="GenerateCrossmapClick" Margin="0" />
+        </StackPanel>
+
+        <DockPanel Grid.Row="5" Grid.ColumnSpan="3" Margin="0,8,0,0">
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
             <CheckBox x:Name="MakeSource" Content="Decompile to C" IsChecked="True" Margin="0,0,16,0" />
             <CheckBox x:Name="ScanAll" Content="Scan every archive" Margin="0,0,16,0" />

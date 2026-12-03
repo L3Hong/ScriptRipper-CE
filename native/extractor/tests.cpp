@@ -1,5 +1,6 @@
 #include "Core.h"
 #include <algorithm>
+#include <fstream>
 #include <iostream>
 #include <limits>
 
@@ -202,8 +203,22 @@ int main() {
 
         auto packed = DeflateStored(ysc);
         Check(Inflate(packed, ysc.size()) == ysc);
+        Check(Decompress(packed, ysc.size()) == ysc);
         Reject([&] { Inflate(std::span(packed).first(4), ysc.size()); });
         Reject([&] { Inflate(packed, ysc.size() - 1); });
+
+        {
+            auto probePath = std::filesystem::temp_directory_path() / L"scriptripper_probe_test.bin";
+            {
+                std::ofstream out(probePath, std::ios::binary);
+                Bytes dummy(2048, 0x5a);
+                out.write(reinterpret_cast<const char*>(dummy.data()), dummy.size());
+            }
+            auto probe = Keys::Probe(probePath);
+            std::filesystem::remove(probePath);
+            Check(!probe.Complete() && probe.aesFound == 0 && probe.ngKeysFound == 0 &&
+                  probe.ngTablesFound == 0 && probe.lutFound == 0 && !probe.Summary().empty());
+        }
 
         ysc.resize(512);
         packed = DeflateStored(ysc);

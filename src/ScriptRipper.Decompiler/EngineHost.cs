@@ -27,32 +27,46 @@ namespace Decompiler
     {
         private static readonly object InitLock = new();
         private static bool initialized;
+        private static string? loadedCrossmapPath;
 
-        public static void WarmUp()
+        public static void WarmUp(string? crossmapPath = null)
         {
-            if (initialized) return;
+            var normalized = string.IsNullOrWhiteSpace(crossmapPath) ? null : Path.GetFullPath(crossmapPath);
+            if (initialized && string.Equals(loadedCrossmapPath, normalized, StringComparison.OrdinalIgnoreCase))
+                return;
+
             lock (InitLock)
             {
-                if (initialized) return;
-                System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
-                Program.Crossmap = new Crossmap();
-                Program.Hashes = new Hashes();
-                Program.NativeDB = new NativeDB();
-                Program.NativeDB.LoadData();
-                Program.FunctionDB = new FunctionDB();
-                Program.TextDB = new TextDB();
-                Program.GlobalTypeMgr = new GlobalTypeMgr();
-                initialized = true;
+                if (!initialized)
+                {
+                    System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+                    Program.Hashes = new Hashes();
+                    Program.NativeDB = new NativeDB();
+                    Program.NativeDB.LoadData();
+                    Program.FunctionDB = new FunctionDB();
+                    Program.TextDB = new TextDB();
+                    Program.GlobalTypeMgr = new GlobalTypeMgr();
+                    Program.Crossmap = new Crossmap(normalized, Program.NativeDB);
+                    loadedCrossmapPath = normalized;
+                    initialized = true;
+                    return;
+                }
+
+                if (!string.Equals(loadedCrossmapPath, normalized, StringComparison.OrdinalIgnoreCase))
+                {
+                    Program.Crossmap = new Crossmap(normalized, Program.NativeDB);
+                    loadedCrossmapPath = normalized;
+                }
             }
         }
 
-        public static void Decompile(string input, string output)
+        public static void Decompile(string input, string output, string? crossmapPath = null)
         {
             if (new FileInfo(input).Length > 128L * 1024 * 1024)
                 throw new InvalidDataException("Script resource exceeds the 128 MB limit.");
             var resource = File.ReadAllBytes(input);
             ResourceValidator.Validate(resource);
-            WarmUp();
+            WarmUp(crossmapPath);
             Program.GlobalTypeMgr = new GlobalTypeMgr();
             using var stream = new MemoryStream(resource, writable: false);
             var script = new ScriptFile(stream);
@@ -65,9 +79,9 @@ namespace Decompiler
             script.Save(target);
         }
 
-        public static Task DecompileAsync(string input, string output)
+        public static Task DecompileAsync(string input, string output, string? crossmapPath = null)
         {
-            Decompile(input, output);
+            Decompile(input, output, crossmapPath);
             return Task.CompletedTask;
         }
     }
@@ -110,6 +124,6 @@ namespace Decompiler.Properties
         public static byte[] native_db_json_rdr => Load("natives_rdr.json");
         // Optional entity names and GXT2 text tables are omitted.
         public static byte[] Entities => Array.Empty<byte>();
-        public static byte[] globalText => new byte[] { 0x32,0x54,0x58,0x47,0,0,0,0,0x32,0x54,0x58,0x47,16,0,0,0 };
+        public static byte[] globalText => new byte[] { 0x32, 0x54, 0x58, 0x47, 0, 0, 0, 0, 0x32, 0x54, 0x58, 0x47, 16, 0, 0, 0 };
     }
 }

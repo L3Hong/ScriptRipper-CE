@@ -318,40 +318,70 @@ bool SelfTestFastSha1() {
     return StateToDigest(base) == Sha1(buf);
 }
 
+std::string KeyProbeResult::Summary() const {
+    return "AES " + std::to_string(aesFound) + "/1, NG keys " + std::to_string(ngKeysFound) +
+           "/101, NG tables " + std::to_string(ngTablesFound) + "/272, LUT " + std::to_string(lutFound) + "/1";
+}
+
 bool Keys::Complete() const {
     return aes.size() == 32 && ng.size() == 101 * 272 &&
            tables.size() == 17 * 16 * 1024 && lut.size() == 256;
 }
 
-Keys Keys::Load(const std::filesystem::path& directory) {
-    Keys result;
-    result.aes = ReadFile(directory / L"gtav_aes_key.dat", 32);
-    result.ng = ReadFile(directory / L"gtav_ng_key.dat", 101 * 272);
-    result.tables = ReadFile(directory / L"gtav_ng_decrypt_tables.dat", 17 * 16 * 1024);
-    result.lut = ReadFile(directory / L"gtav_hash_lut.dat", 256);
-    if (!result.Complete())
-        throw std::runtime_error("Invalid local key material lengths");
+static KeyProbeResult ProbeDirectory(const std::filesystem::path& directory) {
+    KeyProbeResult probe;
+    auto tryRead = [&](const wchar_t* filename, std::uint64_t expected) -> Bytes {
+        auto p = directory / filename;
+        if (!std::filesystem::exists(p))
+            return {};
+        auto data = ReadFile(p, expected);
+        return data.size() == expected ? data : Bytes{};
+    };
 
-    std::size_t offset = 0;
-    for (const auto& c : Catalog) {
-        const Bytes* bytes = &result.aes;
-        if (offset >= 1 && offset < 102)
-            bytes = &result.ng;
-        else if (offset >= 102 && offset < 374)
-            bytes = &result.tables;
-        else if (offset >= 374)
-            bytes = &result.lut;
+    auto aes = tryRead(L"gtav_aes_key.dat", 32);
+    auto ng = tryRead(L"gtav_ng_key.dat", 101 * 272);
+    auto tables = tryRead(L"gtav_ng_decrypt_tables.dat", 17 * 16 * 1024);
+    auto lut = tryRead(L"gtav_hash_lut.dat", 256);
 
-        auto index = offset < 1 ? 0 : offset < 102 ? offset - 1 : offset < 374 ? offset - 102 : 0;
-        if (Sha1(std::span(*bytes).subspan(index * c.length, c.length)) != c.hash)
-            throw std::runtime_error("Local key material identifier mismatch");
-        ++offset;
+    if (aes.size() == 32 && Sha1(aes) == Catalog[0].hash) {
+        probe.aesFound = 1;
+        probe.keys.aes = std::move(aes);
     }
-    return result;
+    if (ng.size() == 101 * 272) {
+        for (std::size_t i = 0; i < 101; ++i) {
+            if (Sha1(std::span(ng).subspan(i * 272, 272)) == Catalog[1 + i].hash)
+                ++probe.ngKeysFound;
+        }
+        if (probe.ngKeysFound == 101)
+            probe.keys.ng = std::move(ng);
+    }
+    if (tables.size() == 17 * 16 * 1024) {
+        for (std::size_t i = 0; i < 272; ++i) {
+            if (Sha1(std::span(tables).subspan(i * 1024, 1024)) == Catalog[102 + i].hash)
+                ++probe.ngTablesFound;
+        }
+        if (probe.ngTablesFound == 272)
+            probe.keys.tables = std::move(tables);
+    }
+    if (lut.size() == 256 && Sha1(lut) == Catalog[374].hash) {
+        probe.lutFound = 1;
+        probe.keys.lut = std::move(lut);
+    }
+    return probe;
 }
 
-Keys Keys::Discover(const std::filesystem::path& executable) {
-    const auto file = ReadFile(executable, 1024ull * 1024 * 1024);
+Keys Keys::Load(const std::filesystem::path& directory) {
+    auto probe = ProbeDirectory(directory);
+    if (!probe.Complete())
+        throw std::runtime_error("Incomplete or invalid key directory (" + probe.Summary() + ")");
+    return std::move(probe.keys);
+}
+
+KeyProbeResult Keys::Probe(const std::filesystem::path& path) {
+    if (std::filesystem::is_directory(path))
+        return ProbeDirectory(path);
+
+    const auto file = ReadFile(path, 1024ull * 1024 * 1024);
     const std::size_t fileSize = file.size();
     const std::uint8_t* raw = file.data();
 
@@ -471,7 +501,14 @@ Keys Keys::Discover(const std::filesystem::path& executable) {
             std::rethrow_exception(error);
     }
 
-    Keys result;
+    KeyProbeResult probe;
+    auto countFound = [&](std::size_t first, std::size_t count) {
+        std::size_t n = 0;
+        for (auto i = first; i < first + count; ++i)
+            if (!found[i].empty())
+                ++n;
+        return n;
+    };
     auto group = [&](std::size_t first, std::size_t count) {
         Bytes bytes;
         for (auto i = first; i < first + count; ++i) {
@@ -482,13 +519,25 @@ Keys Keys::Discover(const std::filesystem::path& executable) {
         return bytes;
     };
 
-    result.aes = group(0, 1);
-    result.ng = group(1, 101);
-    result.tables = group(102, 272);
-    result.lut = group(374, 1);
-    if (!result.Complete())
-        throw std::runtime_error("Required key identifiers were not all found in supplied executable");
-    return result;
+    probe.aesFound = countFound(0, 1);
+    probe.ngKeysFound = countFound(1, 101);
+    probe.ngTablesFound = countFound(102, 272);
+    probe.lutFound = countFound(374, 1);
+    probe.keys.aes = group(0, 1);
+    probe.keys.ng = group(1, 101);
+    probe.keys.tables = group(102, 272);
+    probe.keys.lut = group(374, 1);
+    return probe;
+}
+
+Keys Keys::Discover(const std::filesystem::path& executable) {
+    auto probe = Probe(executable);
+    if (!probe.Complete()) {
+        throw std::runtime_error(
+            "Incomplete key material in executable (" + probe.Summary() +
+            "); supply an unpacked executable dump or --keys directory");
+    }
+    return std::move(probe.keys);
 }
 
 static inline std::uint32_t U32(const std::uint8_t* p) noexcept {
